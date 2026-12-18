@@ -145,7 +145,6 @@ async function restoreSession(force = false) {
     return false
   }
 
-  // 1) MySQL direct
   try {
     console.log('[SESSION] Trying MySQL restore for', SESSION_ID.slice(0, 14) + '…')
     const row = await getSessionFromDb(SESSION_ID)
@@ -159,7 +158,6 @@ async function restoreSession(force = false) {
     console.error('[SESSION] MySQL restore failed:', err?.message || err)
   }
 
-  // 2) HTTP fallback
   if (SESSION_URL) {
     try {
       console.log('[SESSION] Trying pair server HTTP restore…')
@@ -231,7 +229,6 @@ async function doSyncSession() {
     return
   }
 
-  // If SESSION_SECRET is set, prefer MySQL. Otherwise prefer HTTP PUT (pair server encrypts).
   const preferMysql = Boolean(process.env.SESSION_SECRET)
 
   const tryMysql = async () => {
@@ -283,15 +280,23 @@ function toJid(input) {
 function isOwnerMessage(msg) {
   if (msg?.key?.fromMe) return true
   if (!OWNER_NUMBER) return false
+
+  const allowed = OWNER_NUMBER
+    .split(',')
+    .map(n => n.replace(/\D/g, ''))
+    .filter(Boolean)
+
   const candidates = [
     msg?.key?.participant,
     msg?.key?.remoteJid,
     msg?.key?.participantPn,
-    msg?.key?.participantAlt
+    msg?.key?.participantAlt,
+    msg?.key?.remoteJidAlt
   ].filter(Boolean)
+
   return candidates.some(jid => {
     const num = String(jid).split('@')[0].split(':')[0].replace(/\D/g, '')
-    return num === OWNER_NUMBER
+    return allowed.includes(num)
   })
 }
 
@@ -668,7 +673,7 @@ async function createSocket() {
         replacedRetries++
         if (replacedRetries > 6) {
           halted = true
-          console.error('❌ Too many 440s. Another instance is using this SESSION_ID. Make sure RAZA-MD worker is 0 and only Call Bot worker=1 is running.')
+          console.error('❌ Too many 440s. Another instance is using this SESSION_ID.')
           return
         }
         const wait = Math.min(15_000 * replacedRetries, 60_000)
@@ -700,15 +705,29 @@ async function createSocket() {
   })
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
-    if (type !== 'notify') return
+    if (type !== 'notify' && type !== 'append') return
 
     for (const msg of messages) {
       if (!msg?.message) continue
       const chatJid = msg.key?.remoteJid
       if (!chatJid) continue
-      if (!isOwnerMessage(msg)) continue
+
+      // Skip old history messages when type === 'append'
+      const ts = Number(msg.messageTimestamp || 0)
+      if (ts && (Date.now() / 1000 - ts) > 120) continue
 
       const text = getText(msg)
+      if (!text) continue
+
+      console.log(
+        `[MSG] type=${type} fromMe=${msg.key.fromMe} chat=${chatJid} text="${text}"`
+      )
+
+      if (!isOwnerMessage(msg)) {
+        console.log('[MSG] ignored — not owner')
+        continue
+      }
+
       if (!text.startsWith(PREFIX)) continue
 
       const body = text.slice(PREFIX.length).trim()
