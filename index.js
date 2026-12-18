@@ -23,11 +23,16 @@ import {
   getRecentCallHistory
 } from './db.js'
 
-/* Make FFmpeg available for VoIP and yt-dlp */
+/* FFmpeg for WASM VoIP + yt-dlp */
 if (ffmpegStatic) {
   process.env.FFMPEG_PATH = ffmpegStatic
   const ffmpegDir = path.dirname(ffmpegStatic)
   process.env.PATH = `${ffmpegDir}${path.delimiter}${process.env.PATH || ''}`
+}
+
+/* Optional manual GC if --expose-gc is enabled */
+if (typeof global.gc === 'function') {
+  setInterval(() => { try { global.gc() } catch {} }, 60_000).unref?.()
 }
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'silent' })
@@ -53,11 +58,39 @@ let sock = null
 let voipClient = null
 let activeCall = null
 let activeHistoryId = null
+
 let connecting = false
 let halted = false
 let reconnectTimer = null
 let syncTimer = null
 let lastSig = ''
+let forceRestore = false
+
+let reconnectAttempts = 0
+let replacedRetries = 0
+let badSessionRetries = 0
+
+/* =========================================================
+   SOCKET CLEANUP
+========================================================= */
+
+function disposeSocket() {
+  try { voipClient?.endCall?.() } catch {}
+  try { voipClient?.destroy?.() } catch {}
+  try { activeCall?.end?.() } catch {}
+  try { sock?.ev?.removeAllListeners() } catch {}
+  try { sock?.ws?.close?.() } catch {}
+  try { sock?.end?.(new Error('Disposed')) } catch {}
+
+  voipClient = null
+  activeCall = null
+  sock = null
+
+  if (activeHistoryId) {
+    updateCallHistory(activeHistoryId, 'interrupted').catch(() => {})
+    activeHistoryId = null
+  }
+}
 
 /* =========================================================
    SESSION RESTORE / SYNC
@@ -102,12 +135,6 @@ function writeFilesToLocal(files) {
   return count
 }
 
-/**
- * Restore order:
- *  1. Local session folder (fastest)
- *  2. MySQL direct (SELECT raza_sessions) — primary
- *  3. Pair server HTTP (GET /api/session/:token) — fallback
- */
 async function restoreSession(force = false) {
   if (!force && validCredsAt(CREDS_FILE)) {
     console.log('[SESSION] Using local session.')
@@ -118,7 +145,7 @@ async function restoreSession(force = false) {
     return false
   }
 
-  // MySQL direct
+  // 1) MySQL direct
   try {
     console.log('[SESSION] Trying MySQL restore for', SESSION_ID.slice(0, 14) + '…')
     const row = await getSessionFromDb(SESSION_ID)
@@ -127,15 +154,15 @@ async function restoreSession(force = false) {
       console.log(`[SESSION] Restored ${count} files from MySQL.`)
       return true
     }
-    console.warn('[SESSION] Token not in MySQL. Trying pair server HTTP...')
+    console.warn('[SESSION] Token not in MySQL. Trying pair server HTTP…')
   } catch (err) {
     console.error('[SESSION] MySQL restore failed:', err?.message || err)
   }
 
-  // Pair server HTTP fallback
+  // 2) HTTP fallback
   if (SESSION_URL) {
     try {
-      console.log('[SESSION] Trying pair server HTTP restore...')
+      console.log('[SESSION] Trying pair server HTTP restore…')
       const res = await fetch(SESSION_URL, { signal: AbortSignal.timeout(60000) })
       const data = await res.json().catch(() => ({}))
       if (res.ok && data.files) {
@@ -204,34 +231,34 @@ async function doSyncSession() {
     return
   }
 
-  // Primary: MySQL write
-  try {
+  // If SESSION_SECRET is set, prefer MySQL. Otherwise prefer HTTP PUT (pair server encrypts).
+  const preferMysql = Boolean(process.env.SESSION_SECRET)
+
+  const tryMysql = async () => {
     await putSessionToDb({ token: SESSION_ID, number, version: 1, files })
     lastSig = sig
     console.log(`[SYNC] Session pushed to MySQL (${Object.keys(files).length} files)`)
-    return
-  } catch (err) {
-    console.error('[SYNC] MySQL write failed:', err?.message || err)
   }
 
-  // Fallback: HTTP PUT
-  if (SESSION_URL) {
-    try {
-      const res = await fetch(SESSION_URL, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ files }),
-        signal: AbortSignal.timeout(60000)
-      })
-      if (res.ok) {
-        lastSig = sig
-        console.log('[SYNC] Fallback HTTP PUT succeeded')
-      } else {
-        console.error(`[SYNC] HTTP PUT failed: HTTP ${res.status}`)
-      }
-    } catch (e) {
-      console.error('[SYNC] HTTP PUT error:', e?.message || e)
-    }
+  const tryHttp = async () => {
+    if (!SESSION_URL) throw new Error('No SESSION_URL')
+    const res = await fetch(SESSION_URL, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ files }),
+      signal: AbortSignal.timeout(60000)
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    lastSig = sig
+    console.log('[SYNC] Session pushed via HTTP PUT')
+  }
+
+  if (preferMysql) {
+    try { await tryMysql(); return } catch (e) { console.error('[SYNC] MySQL failed:', e.message) }
+    try { await tryHttp(); return } catch (e) { console.error('[SYNC] HTTP failed:', e.message) }
+  } else {
+    try { await tryHttp(); return } catch (e) { console.error('[SYNC] HTTP failed:', e.message) }
+    try { await tryMysql(); return } catch (e) { console.error('[SYNC] MySQL failed:', e.message) }
   }
 }
 
@@ -395,15 +422,23 @@ async function handlePlayCall(chatJid, args) {
   try {
     await send(chatJid, `📞 Calling ${targetJid}...\n🎵 ${audio.title}`)
     activeHistoryId = await saveCallHistory({
-      chatJid, targetJid, songTitle: audio.title,
-      durationMs: CALL_DURATION_MS, status: 'started'
+      chatJid,
+      targetJid,
+      songTitle: audio.title,
+      durationMs: CALL_DURATION_MS,
+      status: 'started'
     })
 
-    const call = await voipClient.call(targetJid, {
-      audio: audio.source,
-      loop: true,
-      durationMs: CALL_DURATION_MS
-    })
+    let call
+    try {
+      call = await voipClient.call(targetJid, {
+        audio: audio.source,
+        loop: true,
+        durationMs: CALL_DURATION_MS
+      })
+    } catch (e) {
+      call = await voipClient.call(targetJid, { audio: audio.source })
+    }
 
     activeCall = call
 
@@ -457,8 +492,11 @@ async function handleCallGroup(chatJid, args) {
   try {
     await send(chatJid, `📞 Starting group call in ${groupJid}...\n🎵 ${audio.title}`)
     activeHistoryId = await saveCallHistory({
-      chatJid, targetJid: groupJid, songTitle: audio.title,
-      durationMs: CALL_DURATION_MS, status: 'started'
+      chatJid,
+      targetJid: groupJid,
+      songTitle: audio.title,
+      durationMs: CALL_DURATION_MS,
+      status: 'started'
     })
 
     let call
@@ -520,9 +558,8 @@ async function handleStopCall(chatJid) {
 
 async function handleCallHistory(chatJid) {
   const rows = await getRecentCallHistory(10)
-  if (!rows.length) {
-    return send(chatJid, 'ℹ️ No call history yet.')
-  }
+  if (!rows.length) return send(chatJid, 'ℹ️ No call history yet.')
+
   const lines = rows.map((r, i) => {
     const dur = r.duration_ms ? `${Math.round(r.duration_ms / 1000)}s` : '—'
     return `${i + 1}. ${r.target_jid}\n   🎵 ${r.song_title || '—'}\n   ⏱️ ${dur} · ${r.status}`
@@ -531,8 +568,23 @@ async function handleCallHistory(chatJid) {
 }
 
 /* =========================================================
-   WHATSAPP CONNECTION (RAZA-MD SESSION)
+   WHATSAPP CONNECTION
 ========================================================= */
+
+function nextRetryDelay() {
+  reconnectAttempts++
+  return Math.min(5000 * 2 ** (reconnectAttempts - 1), 60000)
+}
+
+function scheduleReconnect(delayMs, reason) {
+  if (halted) return
+  console.log(`[WA] ${reason} Reconnecting in ${Math.round(delayMs / 1000)}s...`)
+  clearTimeout(reconnectTimer)
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null
+    connect().catch(err => console.error('[RECONNECT ERROR]', err?.message || err))
+  }, delayMs)
+}
 
 async function createSocket() {
   if (!fs.existsSync(SESSION_DIR)) fs.mkdirSync(SESSION_DIR, { recursive: true })
@@ -541,15 +593,21 @@ async function createSocket() {
 
   let version
   try {
-    const latest = await fetchLatestWaWebVersion({})
-    version = latest?.version
+    if (typeof fetchLatestWaWebVersion === 'function') {
+      const latest = await fetchLatestWaWebVersion({})
+      version = latest?.version
+    }
   } catch {}
 
+  const auth = {
+    creds: state.creds,
+    keys: typeof makeCacheableSignalKeyStore === 'function'
+      ? makeCacheableSignalKeyStore(state.keys, logger)
+      : state.keys
+  }
+
   sock = makeWASocket({
-    auth: {
-      creds: state.creds,
-      keys: makeCacheableSignalKeyStore(state.keys, logger)
-    },
+    auth,
     ...(version ? { version } : {}),
     logger,
     browser: Browsers.macOS('Chrome'),
@@ -557,21 +615,35 @@ async function createSocket() {
     markOnlineOnConnect: false
   })
 
+  const currentSock = sock
+  let replacedLocal = false
+
   sock.ev.on('creds.update', saveCreds)
 
   sock.ev.on('connection.update', async update => {
+    if (sock !== currentSock && update.connection === 'close') return
+
     const { connection, lastDisconnect } = update
 
     if (connection === 'open') {
       halted = false
+      reconnectAttempts = 0
+      replacedRetries = 0
+      badSessionRetries = 0
+
       console.log('✅ Call bot connected using RAZA-MD session:', sock.user?.id || 'unknown')
       startSessionSync()
 
       try {
         voipClient = new VoipClient({ autoRejectIncoming: true })
-        if (typeof voipClient.connectWithSocket === 'function') await voipClient.connectWithSocket(sock)
-        else if (typeof voipClient.connect === 'function') await voipClient.connect(sock)
-        else if (typeof voipClient.init === 'function') await voipClient.init(sock)
+
+        if (typeof voipClient.connectWithSocket === 'function') {
+          await voipClient.connectWithSocket(sock)
+        } else if (typeof voipClient.connect === 'function') {
+          await voipClient.connect(sock)
+        } else if (typeof voipClient.init === 'function') {
+          await voipClient.init(sock)
+        }
         console.log('🎧 VoIP engine ready')
       } catch (err) {
         console.error('VoIP init failed:', err?.message || err)
@@ -580,8 +652,8 @@ async function createSocket() {
     }
 
     if (connection === 'close') {
-      voipClient = null
-      activeCall = null
+      disposeSocket()
+
       const statusCode = lastDisconnect?.error?.output?.statusCode
       console.error(`[WA] Connection closed: ${statusCode || 'unknown'}`)
 
@@ -592,14 +664,37 @@ async function createSocket() {
       }
 
       if (statusCode === DisconnectReason.connectionReplaced) {
-        halted = true
-        console.error('❌ connectionReplaced — RAZA-MD is running with the same SESSION_ID. Stop RAZA-MD before starting Call Bot.')
+        replacedLocal = true
+        replacedRetries++
+        if (replacedRetries > 6) {
+          halted = true
+          console.error('❌ Too many 440s. Another instance is using this SESSION_ID. Make sure RAZA-MD worker is 0 and only Call Bot worker=1 is running.')
+          return
+        }
+        const wait = Math.min(15_000 * replacedRetries, 60_000)
+        scheduleReconnect(wait, `Connection replaced (${replacedRetries}/6).`)
         return
       }
 
-      if (!halted) {
-        clearTimeout(reconnectTimer)
-        reconnectTimer = setTimeout(() => connect().catch(() => {}), 4000)
+      if (statusCode === DisconnectReason.badSession) {
+        badSessionRetries++
+        if (badSessionRetries > 2) {
+          halted = true
+          console.error('❌ Bad session persisted. Re-pair needed.')
+          return
+        }
+        forceRestore = true
+        scheduleReconnect(3000, 'Bad session.')
+        return
+      }
+
+      if (statusCode === DisconnectReason.restartRequired) {
+        scheduleReconnect(1000, 'Restart required.')
+        return
+      }
+
+      if (!replacedLocal && !halted) {
+        scheduleReconnect(nextRetryDelay(), 'Connection lost.')
       }
     }
   })
@@ -637,7 +732,7 @@ async function createSocket() {
             `• ${PREFIX}stopcall\n` +
             `• ${PREFIX}callhistory\n` +
             `• ${PREFIX}ping\n\n` +
-            `Session: RAZA-MD shared\nStorage: MySQL`
+            `Runs on RAZA-MD session via MySQL.`
           )
         }
       } catch (err) {
@@ -652,17 +747,21 @@ async function connect() {
   if (connecting || halted) return
   connecting = true
   try {
-    const ok = await restoreSession()
-    if (!ok) {
+    disposeSocket()
+
+    const restored = await restoreSession(forceRestore)
+    forceRestore = false
+
+    if (!restored) {
       halted = true
       console.error('[SESSION] No session available. Stopping bot.')
       return
     }
+
     await createSocket()
   } catch (err) {
     console.error('[CONNECT ERROR]', err?.message || err)
-    clearTimeout(reconnectTimer)
-    reconnectTimer = setTimeout(() => connect().catch(() => {}), 5000)
+    scheduleReconnect(5000, 'Connection setup failed.')
   } finally {
     connecting = false
   }
