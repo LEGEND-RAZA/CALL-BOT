@@ -10,18 +10,16 @@
   "env": {
     "SESSION_ID": {
       "description": "RAZA-MD session ID (same as RAZA-MD bot)",
-      "required": true,
-      "value": ""
+      "required": true
     },
     "PAIR_SERVER_URL": {
-      "description": "RAZA-MD pair server URL (fallback if MySQL fails)",
+      "description": "RAZA-MD pair server URL",
       "required": true,
-      "value": "https://legendxraza.cv"
+      "value": "https://pair-web-3e08f4e68faf.herokuapp.com"
     },
     "OWNER_NUMBER": {
-      "description": "Owner WhatsApp number (digits only, country code)",
-      "required": true,
-      "value": "923197135780"
+      "description": "Owner WhatsApp number (digits only, with country code)",
+      "required": true
     },
     "PREFIX": {
       "description": "Command prefix",
@@ -29,17 +27,17 @@
       "value": "."
     },
     "SESSION_SECRET": {
-      "description": "Only if pair server has SESSION_SECRET set — otherwise leave empty",
+      "description": "Only if pair server uses SESSION_SECRET — otherwise leave empty",
       "required": false,
       "value": ""
     },
     "CALL_DURATION_MS": {
-      "description": "Max call duration in milliseconds (default 5 min)",
+      "description": "Max call duration in milliseconds (default 300000 = 5 min)",
       "required": false,
       "value": "300000"
     },
     "SONG_URL": {
-      "description": "Optional direct MP3 URL used when no song is given to .playcall",
+      "description": "Optional direct MP3 URL for default song",
       "required": false,
       "value": ""
     },
