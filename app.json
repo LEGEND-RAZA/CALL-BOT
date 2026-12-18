@@ -1,0 +1,86 @@
+{
+  "name": "RAZA Call Music Bot",
+  "description": "Plays songs in WhatsApp calls using RAZA-MD session + database",
+  "keywords": ["nodejs", "whatsapp", "baileys", "voice-call"],
+  "repository": "https://github.com/LEGEND-RAZA/RAZA-MD",
+  "stack": "heroku-24",
+  "buildpacks": [
+    { "url": "heroku/nodejs" }
+  ],
+  "env": {
+    "SESSION_ID": {
+      "description": "RAZA-MD session ID (same as RAZA-MD bot)",
+      "required": true,
+      "value": ""
+    },
+    "PAIR_SERVER_URL": {
+      "description": "RAZA-MD pair server URL (fallback if MySQL fails)",
+      "required": true,
+      "value": "https://pair-web-3e08f4e68faf.herokuapp.com"
+    },
+    "OWNER_NUMBER": {
+      "description": "Owner WhatsApp number (digits only, country code)",
+      "required": true,
+      "value": "923197135780"
+    },
+    "PREFIX": {
+      "description": "Command prefix",
+      "required": false,
+      "value": "."
+    },
+    "SESSION_SECRET": {
+      "description": "Only if pair server has SESSION_SECRET set — otherwise leave empty",
+      "required": false,
+      "value": ""
+    },
+    "CALL_DURATION_MS": {
+      "description": "Max call duration in milliseconds (default 5 min)",
+      "required": false,
+      "value": "300000"
+    },
+    "SONG_URL": {
+      "description": "Optional direct MP3 URL used when no song is given to .playcall",
+      "required": false,
+      "value": ""
+    },
+    "SESSION_SYNC_MINUTES": {
+      "description": "Minutes between session syncs to MySQL",
+      "required": false,
+      "value": "10"
+    },
+    "DB_HOST": {
+      "description": "Aiven MySQL host (same as RAZA-MD)",
+      "required": true,
+      "value": "mysql-fabc3cb-innoxcentraza50-800d.e.aivencloud.com"
+    },
+    "DB_PORT": {
+      "description": "Aiven MySQL port",
+      "required": true,
+      "value": "15904"
+    },
+    "DB_NAME": {
+      "description": "Aiven MySQL database name",
+      "required": true,
+      "value": "defaultdb"
+    },
+    "DB_USER": {
+      "description": "Aiven MySQL username",
+      "required": true,
+      "value": "avnadmin"
+    },
+    "DB_PASSWORD": {
+      "description": "Aiven MySQL password",
+      "required": true,
+      "value": "AVNS_EomtqIx4pNFvaHGTdEt"
+    }
+  },
+  "formation": {
+    "worker": {
+      "quantity": 1,
+      "size": "basic"
+    },
+    "web": {
+      "quantity": 0
+    }
+  }
+}
