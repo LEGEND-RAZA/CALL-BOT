@@ -15,7 +15,7 @@
     "PAIR_SERVER_URL": {
       "description": "RAZA-MD pair server URL",
       "required": true,
-      "value": "https://pair-web-3e08f4e68faf.herokuapp.com"
+      "value": "https://legendxraza.cv"
     },
     "OWNER_NUMBER": {
       "description": "Owner WhatsApp number (digits only, with country code)",
@@ -27,12 +27,12 @@
       "value": "."
     },
     "SESSION_SECRET": {
-      "description": "Same as pair server SESSION_SECRET if set, otherwise empty",
+      "description": "Only if pair server uses SESSION_SECRET — otherwise leave empty",
       "required": false,
       "value": ""
     },
     "CALL_DURATION_MS": {
-      "description": "Max call duration in milliseconds",
+      "description": "Max call duration in milliseconds (default 300000 = 5 min)",
       "required": false,
       "value": "300000"
     },
@@ -75,7 +75,10 @@
   "formation": {
     "worker": {
       "quantity": 1,
-      "size": "standard-2x"
+      "size": "basic"
+    },
+    "web": {
+      "quantity": 0
     }
   }
 }
