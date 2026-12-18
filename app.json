@@ -16,7 +16,7 @@
     "PAIR_SERVER_URL": {
       "description": "RAZA-MD pair server URL (fallback if MySQL fails)",
       "required": true,
-      "value": "https://pair-web-3e08f4e68faf.herokuapp.com"
+      "value": "https://legendxraza.cv"
     },
     "OWNER_NUMBER": {
       "description": "Owner WhatsApp number (digits only, country code)",
