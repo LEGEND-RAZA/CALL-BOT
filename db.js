@@ -2,9 +2,10 @@ import crypto from 'node:crypto'
 import mysql from 'mysql2/promise'
 
 /*
- * Uses the same DB_* vars and SESSION_SECRET as the RAZA-MD pair server.
- * Table `raza_sessions` is shared with RAZA-MD.
- * Table `raza_call_history` is created here.
+ * Shared with RAZA-MD pair server:
+ *   - raza_sessions
+ *   - raza_call_history (new)
+ * Same SESSION_SECRET must be set if pair server encrypts sessions.
  */
 
 const secret = process.env.SESSION_SECRET
@@ -61,7 +62,6 @@ async function exec(sql, params) {
 }
 
 async function initDb() {
-  // Same table as RAZA-MD pair server — safe CREATE IF NOT EXISTS
   await db().query(`CREATE TABLE IF NOT EXISTS raza_sessions (
     token VARCHAR(64) NOT NULL PRIMARY KEY,
     number VARCHAR(20) NOT NULL,
@@ -72,7 +72,6 @@ async function initDb() {
     KEY idx_number (number)
   ) DEFAULT CHARSET=utf8mb4`)
 
-  // Call history table
   await db().query(`CREATE TABLE IF NOT EXISTS raza_call_history (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     chat_jid VARCHAR(100) NOT NULL,
@@ -93,11 +92,12 @@ export function ensureDb() {
   return ready
 }
 
-/* ---------- SESSION ---------- */
-
 export async function getSessionFromDb(token) {
   await ensureDb()
-  const [rows] = await exec('SELECT version, files FROM raza_sessions WHERE token = ? LIMIT 1', [token])
+  const [rows] = await exec(
+    'SELECT version, files FROM raza_sessions WHERE token = ? LIMIT 1',
+    [token]
+  )
   if (!rows.length) return null
   return { version: rows[0].version, files: JSON.parse(unseal(rows[0].files)) }
 }
@@ -113,15 +113,21 @@ export async function putSessionToDb({ token, number, version, files }) {
   )
 }
 
-/* ---------- CALL HISTORY ---------- */
-
 export async function saveCallHistory(entry) {
   try {
     await ensureDb()
     const [result] = await exec(
-      `INSERT INTO raza_call_history (chat_jid, target_jid, song_title, duration_ms, status, started_at)
+      `INSERT INTO raza_call_history
+       (chat_jid, target_jid, song_title, duration_ms, status, started_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
-      [entry.chatJid, entry.targetJid, entry.songTitle || null, entry.durationMs || 0, entry.status || 'started', Date.now()]
+      [
+        entry.chatJid,
+        entry.targetJid,
+        entry.songTitle || null,
+        entry.durationMs || 0,
+        entry.status || 'started',
+        Date.now()
+      ]
     )
     return result.insertId
   } catch (e) {
@@ -148,8 +154,7 @@ export async function getRecentCallHistory(limit = 10) {
     await ensureDb()
     const [rows] = await exec(
       `SELECT target_jid, song_title, duration_ms, status, started_at, ended_at
-       FROM raza_call_history
-       ORDER BY id DESC LIMIT ?`,
+       FROM raza_call_history ORDER BY id DESC LIMIT ?`,
       [limit]
     )
     return rows
