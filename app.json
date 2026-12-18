@@ -27,12 +27,12 @@
       "value": "."
     },
     "SESSION_SECRET": {
-      "description": "Only if pair server uses SESSION_SECRET — otherwise leave empty",
+      "description": "Same as pair server SESSION_SECRET if set, otherwise empty",
       "required": false,
       "value": ""
     },
     "CALL_DURATION_MS": {
-      "description": "Max call duration in milliseconds (default 300000 = 5 min)",
+      "description": "Max call duration in milliseconds",
       "required": false,
       "value": "300000"
     },
@@ -75,10 +75,7 @@
   "formation": {
     "worker": {
       "quantity": 1,
-      "size": "basic"
-    },
-    "web": {
-      "quantity": 0
+      "size": "standard-2x"
     }
   }
 }
