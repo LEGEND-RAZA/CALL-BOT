@@ -39,7 +39,7 @@
     "SONG_URL": {
       "description": "Optional direct MP3 URL for default song",
       "required": false,
-      "value": ""
+      "value": "https://youtu.be/K3dvg336Vl4?si=-vN_fQ3WrusAtpFw"
     },
     "SESSION_SYNC_MINUTES": {
       "description": "Minutes between session syncs to MySQL",
