@@ -18,7 +18,7 @@
  
 ----------
 
-### [![Manual Deploy](https://www.herokucdn.com/deploy/button.svg)](https://heroku.com/deploy?template=https://github.com/LEGEND-RAZA/RAZA-MD)
+### [![Manual Deploy](https://www.herokucdn.com/deploy/button.svg)](https://heroku.com/deploy?template=https://github.com/LEGEND-RAZA/CALL-BOT)
 
 <img src="https://i.imgur.com/dBaSKWF.gif" height="90" width="100%">
 
